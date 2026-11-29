@@ -18,6 +18,8 @@ typedef struct{
     char comando[1024];
     pid_t pid;
     int numero_job;
+    
+    char estado[64];
 }tjobs;
 int main(void) {
     char buf[1024];
@@ -26,17 +28,20 @@ int main(void) {
     int *pipes;
     pid_t *my_pid;
     int c_hijos;
-    int i,j,k;
+    int i,j,k,x;
     int hay_error;
     int fd_redir;
     char *destino;
-    int n_jobs=1;
     tjobs jobs[MAX_JOBS]={0};
     pid_t pid_devuelto;
     int status;
+    int jobs_c=0;
+    int len;
+    int max;
 
     for(i=0;i<MAX_JOBS;i++){
         jobs[i].activo=0;
+       
     }
     //LOOP
     while(1){
@@ -44,12 +49,27 @@ int main(void) {
 
             while((pid_devuelto=waitpid(-1, NULL, WNOHANG))>0){
                 
-                for(i=0;i<MAX_JOBS;i++){
-                    if(jobs[i].activo==1 && jobs[i].pid==pid_devuelto){
-                        printf("[%d]- Done                       %s\n",jobs[i].numero_job,jobs[i].comando);
-                        n_jobs--;
-                        jobs[i].numero_job=n_jobs;
-                        jobs[i].activo=0;
+                for(i=0;i<jobs_c;i++){
+                    if(jobs[i].pid==pid_devuelto){
+                        if(i==jobs_c -1){
+                            printf("[%d]+ %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
+                        }
+                        else if(i==jobs_c-2){
+                            printf("[%d]- %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
+
+                        }
+                        else{
+                            printf("[%d] %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
+
+                        }
+                        
+                        for( x=i;  x < jobs_c -1;x++){
+                            jobs[x]=jobs[x+1];
+                        }
+                        jobs[jobs_c - 1].activo=0;
+                        jobs_c--;
+                       
+                        
                         break;
                     }
                 }
@@ -92,6 +112,7 @@ int main(void) {
                         destino=getenv("HOME");
                         if(destino ==NULL){
                             fprintf(stderr,"Error a la hora de hacer getenv(`Home`)");
+                            continue;
                         }
                         else{
                            if( chdir(destino)!=0){
@@ -131,7 +152,20 @@ int main(void) {
                     continue;
                     }
                 else if(strcmp("jobs",line->commands[0].argv[0])==0){
-                    printf("COMANDO INTERNO jobs NO IMPLEMENTADO\n");
+                    for(i=0;i<jobs_c;i++){
+                    
+                            if(i==jobs_c-1){
+                                printf("[%d]+ %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
+                            }
+                            else if(i==jobs_c -2){
+                            
+                                printf("[%d]- %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
+                            }
+                            else{
+                                printf("[%d] %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
+                            }
+                        
+                    }
                     continue;
                     }
                 else if(strcmp("umask",line->commands[0].argv[0])==0){
@@ -155,6 +189,10 @@ int main(void) {
                             }
             }
             if(hay_error==1){
+                continue;
+            }
+            if(jobs_c>=MAX_JOBS){
+                fprintf(stderr,"Demasiados trabajos\n");
                 continue;
             }
             //DYNAMIC LIST FOR NUMBER OF COMMANDS
@@ -210,7 +248,7 @@ int main(void) {
                         
                         fd_redir=open(line->redirect_input,O_RDONLY);
                         if(fd_redir<0){
-                            fprintf(stderr,"%s: Error. %s\n",line->redirect_error,strerror(errno));
+                            fprintf(stderr,"%s: Error. %s\n",line->redirect_input,strerror(errno));
                             exit(1);
                         }
                         dup2(fd_redir,STDIN_FILENO);
@@ -220,7 +258,7 @@ int main(void) {
                     if(i==line->ncommands -1 && line->redirect_output !=NULL){
                         fd_redir=open(line->redirect_output, O_WRONLY | O_CREAT | O_TRUNC, 0666);
                         if(fd_redir<0){
-                            fprintf(stderr,"%s: Error. %s\n",line->redirect_error,strerror(errno));
+                            fprintf(stderr,"%s: Error. %s\n",line->redirect_output,strerror(errno));
                             exit(1);
                         }
                         dup2(fd_redir,STDOUT_FILENO);
@@ -254,26 +292,31 @@ int main(void) {
                 for(k=0;k<2*(line->ncommands- 1) ;k++){
                         close(pipes[k]);
                     }
-                
-                for(i=0;i<MAX_JOBS;i++){
-                    if(jobs[i].activo == 0){
-                        
-                        jobs[i].numero_job=n_jobs++;;
-                        jobs[i].pid=my_pid[line->ncommands - 1];
-                        jobs[i].activo=1;
-                        strcpy(jobs[i].comando, buf);    
-                        int len = strlen(jobs[k].comando);
-                        while (len > 0 && (jobs[k].comando[len - 1] == '&' || 
-                            jobs[k].comando[len - 1] == ' ' || 
-                            jobs[k].comando[len - 1] == '\t')) {
-                            jobs[k].comando[len - 1] = '\0';
-                            len--;
-                            }                
-                    
-                        printf("[%d] %d\n",jobs[i].numero_job,jobs[i].pid);
-                        break;
-                        }
+                max=0;
+                for(i=0;i<jobs_c;i++){
+                    if(jobs[i].numero_job > max){
+                        max=jobs[i].numero_job;
                     }
+                }
+                        
+                        jobs[jobs_c].numero_job=max+1;
+                        jobs[jobs_c].pid=my_pid[line->ncommands - 1];
+                        jobs[jobs_c].activo=1;
+                        strcpy(jobs[jobs_c].comando, buf);    
+                        len = strlen(jobs[jobs_c].comando);
+                        while (len > 0 && (jobs[jobs_c].comando[len - 1] == '&' || 
+                            jobs[jobs_c].comando[len - 1] == ' ' || 
+                            jobs[jobs_c].comando[len - 1] == '\t')) {
+                            jobs[jobs_c].comando[len - 1] = '\0';
+                            len--;
+                            }               
+                        
+                        strcpy(jobs[jobs_c].estado,"Running");
+                        printf("[%d] \n",jobs[jobs_c].pid);
+                        jobs_c++; 
+                        
+                        
+                    
                     
                 }
                 
@@ -294,10 +337,36 @@ int main(void) {
                         break;
                     }
                     if(WIFSTOPPED(status) ){
-                        printf("\nGUARDARIA EN JOBS-NO IMPLEMENTADO AÚN");
-                        printf("\n[%d]+  Stopped                 %s\n",my_pid[i], buf);
-                        break;
-                    }
+                        
+                        max=0;
+                        for(k=0;k<jobs_c;k++){
+                        if(jobs[k].numero_job > max){
+                            max=jobs[k].numero_job;
+                            }
+                        }
+                        
+                        jobs[jobs_c].numero_job=max+1;
+                        jobs[jobs_c].pid=my_pid[line->ncommands - 1];
+                        jobs[jobs_c].activo=1;
+                        strcpy(jobs[jobs_c].comando, buf);    
+                        len = strlen(jobs[jobs_c].comando);
+                        while (len > 0 && (jobs[jobs_c].comando[len - 1] == '&' || 
+                            jobs[jobs_c].comando[len - 1] == ' ' || 
+                            jobs[jobs_c].comando[len - 1] == '\t')) {
+                            jobs[jobs_c].comando[len - 1] = '\0';
+                            len--;
+                            }
+                            
+                        strcpy(jobs[jobs_c].estado,"Stopped");
+                        printf("\n[%d]+  Stopped                 %s\n",jobs[jobs_c].numero_job, jobs[jobs_c].comando);
+                        jobs_c++;
+                                
+                                
+                                
+                    
+                            
+                            break;
+                            }
                     }
                       
                 }
@@ -309,9 +378,7 @@ int main(void) {
             
                     
             }
-            if(strcmp("exit",line->commands[0].argv[0])==0){
-                exit(0);
-                }
+            
         
         return 0;
     
