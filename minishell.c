@@ -52,14 +52,14 @@ int main(void) {
                 for(i=0;i<jobs_c;i++){
                     if(jobs[i].pid==pid_devuelto){
                         if(i==jobs_c -1){
-                            printf("[%d]+ %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
+                            printf("[%d]+ Done %s\n",jobs[i].numero_job,jobs[i].comando);
                         }
                         else if(i==jobs_c-2){
-                            printf("[%d]- %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
+                            printf("[%d]- Done %s\n",jobs[i].numero_job,jobs[i].comando);
 
                         }
                         else{
-                            printf("[%d] %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
+                            printf("[%d] Done %s\n",jobs[i].numero_job,jobs[i].comando);
 
                         }
                         
