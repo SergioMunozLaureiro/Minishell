@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 #include <stdbool.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -14,10 +15,12 @@
 //CONSTS
 #define PATH_MAX 4096
 #define MAX_JOBS 64
+#define MAX_CMDS 25
 typedef struct{
     int activo; // 1 active, 0 no active
     char comando[1024];
-    pid_t pid;
+    pid_t pids[MAX_CMDS];
+    int n_pids;
     int numero_job;
     
     char estado[64];
@@ -41,6 +44,11 @@ int main(void) {
     int max;
     int n_bg;
     int error;
+    int quedan_vivos;
+    int encontrado;
+    mode_t mascara_actual;
+    long valor;
+    char *endptr;
 
     for(i=0;i<MAX_JOBS;i++){
         jobs[i].activo=0;
@@ -50,33 +58,49 @@ int main(void) {
     while(1){
             //LOOP CLENAING ZOMBIE SONS
 
-            while((pid_devuelto=waitpid(-1, NULL, WNOHANG))>0){
-                
-                for(i=0;i<jobs_c;i++){
-                    if(jobs[i].pid==pid_devuelto){
-                        if(i==jobs_c -1){
-                            printf("[%d]+ Done %s\n",jobs[i].numero_job,jobs[i].comando);
-                        }
-                        else if(i==jobs_c-2){
-                            printf("[%d]- Done %s\n",jobs[i].numero_job,jobs[i].comando);
+            while ((pid_devuelto = waitpid(-1, NULL, WNOHANG)) > 0) {
+    for (i = 0; i < jobs_c; i++) {
+        encontrado = 0;
 
-                        }
-                        else{
-                            printf("[%d] Done %s\n",jobs[i].numero_job,jobs[i].comando);
+        for (j = 0; j < jobs[i].n_pids; j++) {
+            if (jobs[i].pids[j] == pid_devuelto) {
+                jobs[i].pids[j] = 0;
+                encontrado = 1;
+                break;
+            }
+        }
 
-                        }
-                        
-                        for( x=i;  x < jobs_c -1;x++){
-                            jobs[x]=jobs[x+1];
-                        }
-                        jobs[jobs_c - 1].activo=0;
-                        jobs_c--;
-                       
-                        
-                        break;
-                    }
+        if (encontrado) {
+            quedan_vivos = 0;
+            for (j = 0; j < jobs[i].n_pids; j++) {
+                if (jobs[i].pids[j] != 0) {
+                    quedan_vivos = 1;
+                    break;
                 }
             }
+
+            
+            if (!quedan_vivos) {
+                if (i == jobs_c - 1) {
+                    printf("[%d]+ Done %s\n", jobs[i].numero_job, jobs[i].comando);
+                }
+                else if (i == jobs_c - 2) {
+                    printf("[%d]- Done %s\n", jobs[i].numero_job, jobs[i].comando);
+                }
+                else {
+                    printf("[%d] Done %s\n", jobs[i].numero_job, jobs[i].comando);
+                }
+
+                for (x = i; x < jobs_c - 1; x++) {
+                    jobs[x] = jobs[x + 1];
+                }
+                jobs[jobs_c - 1].activo = 0;
+                jobs_c--;
+            }
+            break;
+        }
+    }
+}
             //PROMPT
            printf("msh> ");
            fflush(stdout);
@@ -151,9 +175,14 @@ int main(void) {
                     if(line->commands[0].argc==1){
                         for(i=jobs_c-1;i>=0;i--){
                             if(strcmp("Stopped",jobs[i].estado)==0){
-                                if(kill(jobs[i].pid,SIGCONT)==-1){
-                                    perror("kill");
-                                    break;
+                                for(j=0;j<jobs[i].n_pids;j++){
+                                    if(jobs[i].pids[j]!=0){
+                                        if(kill(jobs[i].pids[j],SIGCONT)==-1){
+                                            perror("kill");
+                                    
+                                            
+                                        }
+                                    }
                                 }
                                 strcpy(jobs[i].estado,"Running");
                                 
@@ -184,10 +213,14 @@ int main(void) {
                         for(i=jobs_c-1;i>=0;i--){
                             if(strcmp("Stopped",jobs[i].estado)==0 && jobs[i].numero_job==n_bg){
                                 error=0;
-                                if(kill(jobs[i].pid,SIGCONT)==-1){
-                                    perror("kill");
+                                for(j=0;j<jobs[i].n_pids;j++){
+                                    if(jobs[i].pids[j]!=0){
+                                        if(kill(jobs[i].pids[j],SIGCONT)==-1){
+                                            perror("kill");
                                     
-                                    break;
+                                           
+                                        }
+                                    }
                                 }
                                 strcpy(jobs[i].estado,"Running");
                                 
@@ -230,6 +263,9 @@ int main(void) {
                     continue;
                     }
                 else if(strcmp("jobs",line->commands[0].argv[0])==0){
+                    if(line->commands[0].argc>1){
+                        fprintf(stderr,"Error: el mandato jobs no acpeta argumentos\n");
+                    }
                     for(i=0;i<jobs_c;i++){
                     
                             if(i==jobs_c-1){
@@ -247,7 +283,27 @@ int main(void) {
                     continue;
                     }
                 else if(strcmp("umask",line->commands[0].argv[0])==0){
-                    printf("COMANDO INTERNO umask NO IMPLEMENTADO\n");
+                    if(line->commands[0].argc==1){
+                        mascara_actual=umask(0);
+                        umask(mascara_actual);
+                        printf("%04o\n", mascara_actual);
+                    }
+                    else if (line->commands[0].argc == 2) {
+                        valor = strtol(line->commands[0].argv[1], &endptr, 8);
+
+                        if (line->commands[0].argv[1][0] == '\0' || *endptr != '\0') {
+                            fprintf(stderr, "Error: Valor no válido\n");
+                            }
+                        else if (valor >= 0 && valor <= 0777) {
+                            umask((mode_t)valor);
+                            }
+                        else {
+                            fprintf(stderr, "Error: Valor no válido\n");
+                            }
+                        }
+                    else{
+                         fprintf(stderr,"Error: Demasiados argumentos\n ");
+                    }
                     continue;
                     }
                 }
@@ -294,7 +350,10 @@ int main(void) {
                 }
             
             c_hijos=0;
-            
+            if(line->ncommands > MAX_CMDS){
+                fprintf(stderr,"Error: Demasiados mandatos");
+                continue;
+            }
             for(i=0; i<line->ncommands ; i++){
                 
                 my_pid[i]=fork();
@@ -378,7 +437,11 @@ int main(void) {
                 }
                         
                         jobs[jobs_c].numero_job=max+1;
-                        jobs[jobs_c].pid=my_pid[line->ncommands - 1];
+                        for(i=0;i<line->ncommands;i++){
+                            jobs[jobs_c].pids[i]=my_pid[i];
+
+                        }
+                        jobs[jobs_c].n_pids=line->ncommands;
                         jobs[jobs_c].activo=1;
                         strcpy(jobs[jobs_c].comando, buf);    
                         len = strlen(jobs[jobs_c].comando);
@@ -390,7 +453,7 @@ int main(void) {
                             }               
                         
                         strcpy(jobs[jobs_c].estado,"Running");
-                        printf("[%d] \n",jobs[jobs_c].pid);
+                        printf("[%d]\n",jobs[jobs_c].pids[jobs[jobs_c].n_pids-1]);
                         jobs_c++; 
                         
                         
@@ -424,7 +487,11 @@ int main(void) {
                         }
                         
                         jobs[jobs_c].numero_job=max+1;
-                        jobs[jobs_c].pid=my_pid[line->ncommands - 1];
+                        for(i=0;i<line->ncommands;i++){
+                            jobs[jobs_c].pids[i]=my_pid[i];
+
+                        }
+                        jobs[jobs_c].n_pids=line->ncommands;
                         jobs[jobs_c].activo=1;
                         strcpy(jobs[jobs_c].comando, buf);    
                         len = strlen(jobs[jobs_c].comando);
@@ -459,5 +526,5 @@ int main(void) {
             
         
         return 0;
-    
+        
 }
