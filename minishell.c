@@ -25,7 +25,21 @@ typedef struct{
     
     char estado[64];
 }tjobs;
+
+void show_jobs(int numero_job, char *state, char *command,int jobs_c, int i){
+    if (i == jobs_c - 1) {//LAST JOB
+        printf("[%d]+ %s %s\n", numero_job, state,command);
+        }
+    else if (i == jobs_c - 2) {//PENULTIMATE JOB
+        printf("[%d]- %s %s\n", numero_job, state,command);
+    }
+    else {//REST JOBS
+        printf("[%d] %s %s\n", numero_job, state,command);
+    }
+}
+
 int main(void) {
+    //VARIABLES
     char buf[1024];
     char ruta[PATH_MAX];
     tline *line;
@@ -49,63 +63,54 @@ int main(void) {
     mode_t mascara_actual;
     long valor;
     char *endptr;
-
+    
+    //INITIALIZE JOBS
     for(i=0;i<MAX_JOBS;i++){
         jobs[i].activo=0;
        
     }
-    //LOOP
+    //MAIN LOOP
     while(1){
             //LOOP CLENAING ZOMBIE SONS
-
             while ((pid_devuelto = waitpid(-1, NULL, WNOHANG)) > 0) {
-    for (i = 0; i < jobs_c; i++) {
-        encontrado = 0;
+                for (i = 0; i < jobs_c; i++) {
+                    encontrado = 0;
 
-        for (j = 0; j < jobs[i].n_pids; j++) {
-            if (jobs[i].pids[j] == pid_devuelto) {
-                jobs[i].pids[j] = 0;
-                encontrado = 1;
-                break;
-            }
-        }
+                    for (j = 0; j < jobs[i].n_pids; j++) {//LOOP TO FIND PID
+                        if (jobs[i].pids[j] == pid_devuelto) {
+                            jobs[i].pids[j] = 0;
+                            encontrado = 1;
+                            break;
+                            }
+                        }
+                    if (encontrado) {
+                        quedan_vivos = 0; //VERIFY EVERY PID OF THE COMMAND ARE DEAD
+                        for (j = 0; j < jobs[i].n_pids; j++) {
+                            if (jobs[i].pids[j] != 0) {
+                                quedan_vivos = 1;
+                                break;
+                                }
+                            }
+                    if (!quedan_vivos) {//IF EVERY PID OF THE COMMAND DEAD
 
-        if (encontrado) {
-            quedan_vivos = 0;
-            for (j = 0; j < jobs[i].n_pids; j++) {
-                if (jobs[i].pids[j] != 0) {
-                    quedan_vivos = 1;
+                        show_jobs(jobs[i].numero_job,"Done",jobs[i].comando,jobs_c,i);
+                        for (x = i; x < jobs_c - 1; x++) {//DISPLACE OTHER JOBS IN ARRAY
+                            jobs[x] = jobs[x + 1];
+                            }
+                        jobs[jobs_c - 1].activo = 0;
+                        jobs_c--;
+                        }
                     break;
-                }
-            }
-
-            
-            if (!quedan_vivos) {
-                if (i == jobs_c - 1) {
-                    printf("[%d]+ Done %s\n", jobs[i].numero_job, jobs[i].comando);
-                }
-                else if (i == jobs_c - 2) {
-                    printf("[%d]- Done %s\n", jobs[i].numero_job, jobs[i].comando);
-                }
-                else {
-                    printf("[%d] Done %s\n", jobs[i].numero_job, jobs[i].comando);
-                }
-
-                for (x = i; x < jobs_c - 1; x++) {
-                    jobs[x] = jobs[x + 1];
-                }
-                jobs[jobs_c - 1].activo = 0;
-                jobs_c--;
-            }
-            break;
-        }
-    }
-}
+                        }
+                    }
+                }   
             //PROMPT
            printf("msh> ");
            fflush(stdout);
+           //SIGNALS
            signal(SIGINT,SIG_IGN);
            signal(SIGTSTP,SIG_IGN);
+           //READ KEYBOARD
            if( fgets(buf,sizeof(buf),stdin)==NULL){
             break;
             }
@@ -115,45 +120,49 @@ int main(void) {
             if (line == NULL) {
                 continue;
                 }
-            
+
             //NO COMMANDS
             if(line->ncommands == 0) {
                 continue;
                 }
+
+            //ONE COMMAND
             if(line->ncommands == 1){
             //INTERN COMMANDS
+                //EXIT
                 if(strcmp("exit",line->commands[0].argv[0])==0){
                     if(line->commands[0].argc>1){
                         
                         fprintf(stderr,"%s: Error, demasiados argumentos para comando\n",line->commands[0].argv[0]);
                         continue;
-                
-                    }
+                        }
                     else{
                         break;
+                        }
                     }
-                    }
-                
+                //CD
                 else if(strcmp("cd",line->commands[0].argv[0])==0){
+                    //NO ARGS= \HOME
                     if(line->commands[0].argc == 1){
                         destino=getenv("HOME");
                         if(destino ==NULL){
                             fprintf(stderr,"Error a la hora de hacer getenv(`Home`)");
                             continue;
-                        }
+                            }
                         else{
                            if( chdir(destino)!=0){
                                 perror("cd");
                                 continue;
-                           }
+                                }
                            if(getcwd(ruta,sizeof(ruta))==NULL){
                                 perror("getcwd");
                                 continue;
-                           }
+                                }
                             
-                        }
+                            }
                         printf("%s\n",ruta);
-                    }
+                        }
+                    //ONE ARG = ROUTE
                     else if(line->commands[0].argc == 2){
                         
                         destino=line->commands[0].argv[1];
@@ -167,147 +176,113 @@ int main(void) {
                            }
                         printf("%s\n",ruta);
 
-                    }
+                        }
+                    //>1 ARG = ERROR MESSAGE
+                    else{
+                        fprintf(stderr,"Error: Demasiados argumentos\n ");
+                        }
                     
                     continue;
                     }
+                //BG
                 else if(strcmp("bg",line->commands[0].argv[0])==0){
+                    //NO ARGS = FIRST STOPPED
                     if(line->commands[0].argc==1){
-                        for(i=jobs_c-1;i>=0;i--){
+                        for(i=jobs_c-1;i>=0;i--){// SEARCH FIRST JOB STOPPED
                             if(strcmp("Stopped",jobs[i].estado)==0){
                                 for(j=0;j<jobs[i].n_pids;j++){
                                     if(jobs[i].pids[j]!=0){
-                                        if(kill(jobs[i].pids[j],SIGCONT)==-1){
-                                            perror("kill");
-                                    
-                                            
+                                        if(kill(jobs[i].pids[j],SIGCONT)==-1){//SIGNAL CHANGE FROM STOPPED TO BACKGROUND
+                                            perror("kill"); 
+                                            }
                                         }
                                     }
-                                }
+                                //CHANGE JOB STATE
                                 strcpy(jobs[i].estado,"Running");
-                                
-                                
-                                if(i==jobs_c -1){
-                                    printf("[%d]+ %s %s &\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
-                                }
-                                else if(i==jobs_c-2){
-                                    printf("[%d]- %s %s &\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
-
-                                }
-                                else{
-                                    printf("[%d] %s %s &\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
-
-                                }
+                                //SHOW MESSAGE
+                                show_jobs(jobs[i].numero_job,jobs[i].estado,jobs[i].comando,jobs_c,i);
                                 break;
-                                
-                                
+                                }
                             }
-                            
-
-                        }
                         continue;
-                    }
+                        }
+                    //1 ARG = JOB RESUMED
                     else if(line->commands[0].argc==2){
-                        n_bg=atoi(line->commands[0].argv[1]);
+                        n_bg=atoi(line->commands[0].argv[1]); //CHANGE ARG TO INT
                         error=1;
                         for(i=jobs_c-1;i>=0;i--){
-                            if(strcmp("Stopped",jobs[i].estado)==0 && jobs[i].numero_job==n_bg){
+                            if(strcmp("Stopped",jobs[i].estado)==0 && jobs[i].numero_job==n_bg){//SEARCH FOR JOB SPECIFIC TO BE STOPPED
                                 error=0;
                                 for(j=0;j<jobs[i].n_pids;j++){
                                     if(jobs[i].pids[j]!=0){
-                                        if(kill(jobs[i].pids[j],SIGCONT)==-1){
+                                        if(kill(jobs[i].pids[j],SIGCONT)==-1){//SIGNAL PASS JOB FROM STOPPED TO BACKGROUND
                                             perror("kill");
-                                    
-                                           
+                                            }
                                         }
                                     }
-                                }
+                                //CHANGE JOB STATE
                                 strcpy(jobs[i].estado,"Running");
-                                
-                                if(i==jobs_c -1){
-                                    printf("[%d]+ %s %s &\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
-                                }
-                                else if(i==jobs_c-2){
-                                    printf("[%d]- %s %s &\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
-
-                                }
-                                else{
-                                    printf("[%d] %s %s &\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
-
-                                }
-                                
+                                //SHOW MESSAGE
+                                show_jobs(jobs[i].numero_job,jobs[i].estado,jobs[i].comando,jobs_c,i);
                                 break;
-                                
-                                
-                            }
-                            else if(strcmp("Running",jobs[i].estado)==0 && jobs[i].numero_job==n_bg){
+                                }
+                            else if(strcmp("Running",jobs[i].estado)==0 && jobs[i].numero_job==n_bg){//JOB IS CURRENTLY RUNNING=IGNORE
                                 error=0;
                                 break;
+                                }
                             }
-                            
-                            
-                            
-
-                        }
+                        //JOB DO NOT FOUND
                         if(error==1){
                             fprintf(stderr,"Error: Numero de job %d no encontrado\n",n_bg);
+                            }
                         }
-                        
-
-                        
-
-                    }
+                    //>1 ARGS = ERROR MESSAGE
                     else{
                         fprintf(stderr,"Error: Demasiados argumentos\n ");
-                    }
+                        }
                     continue;
                     }
+                //JOBS
                 else if(strcmp("jobs",line->commands[0].argv[0])==0){
+                    //>1 ARGS = ERROR MESSAGE
                     if(line->commands[0].argc>1){
                         fprintf(stderr,"Error: el mandato jobs no acpeta argumentos\n");
-                    }
+                        }
+                    //SHOW JOBS
                     for(i=0;i<jobs_c;i++){
-                    
-                            if(i==jobs_c-1){
-                                printf("[%d]+ %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
-                            }
-                            else if(i==jobs_c -2){
-                            
-                                printf("[%d]- %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
-                            }
-                            else{
-                                printf("[%d] %s %s\n",jobs[i].numero_job,jobs[i].estado,jobs[i].comando);
-                            }
-                        
-                    }
+                            show_jobs(jobs[i].numero_job,jobs[i].estado,jobs[i].comando,jobs_c,i);
+                        }
                     continue;
                     }
+                //UMASK
                 else if(strcmp("umask",line->commands[0].argv[0])==0){
+                    //NO ARGS = SHOW ACTUAL MASK
                     if(line->commands[0].argc==1){
                         mascara_actual=umask(0);
                         umask(mascara_actual);
                         printf("%04o\n", mascara_actual);
-                    }
+                        }
+                    // 1 ARG = CHANGE MASK
                     else if (line->commands[0].argc == 2) {
-                        valor = strtol(line->commands[0].argv[1], &endptr, 8);
+                        valor = strtol(line->commands[0].argv[1], &endptr, 8); //CHANGE STRING TO OCTAL
 
                         if (line->commands[0].argv[1][0] == '\0' || *endptr != '\0') {
                             fprintf(stderr, "Error: Valor no válido\n");
                             }
                         else if (valor >= 0 && valor <= 0777) {
-                            umask((mode_t)valor);
+                            umask((mode_t)valor); 
                             }
                         else {
                             fprintf(stderr, "Error: Valor no válido\n");
                             }
                         }
+                        //>1 ARGS = ERROR MESSAGE
                     else{
                          fprintf(stderr,"Error: Demasiados argumentos\n ");
-                    }
+                        }
                     continue;
                     }
                 }
-            
             hay_error=0;
             //COMMAND DO NOT EXIST
             for(i=0; i<line->ncommands ; i++){
@@ -318,17 +293,17 @@ int main(void) {
                         }
                 else if(line->commands[i].filename==NULL){
                                 fprintf(stderr,"%s: No se encuentra el mandato\n",line->commands[i].argv[0]);
-                                
                                 hay_error=1;
                             }
-            }
+                }
             if(hay_error==1){
                 continue;
-            }
+                }
             if(jobs_c>=MAX_JOBS){
                 fprintf(stderr,"Demasiados trabajos\n");
                 continue;
-            }
+                }
+                //#####################################################################
             //DYNAMIC LIST FOR NUMBER OF COMMANDS
             my_pid=(pid_t*) malloc(line->ncommands*sizeof(pid_t));
             if(line->ncommands>1){
