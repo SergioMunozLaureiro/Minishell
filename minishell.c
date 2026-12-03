@@ -32,11 +32,41 @@ void show_jobs(int numero_job, char *state, char *command,int jobs_c, int i){
         }
     else if (i == jobs_c - 2) {//PENULTIMATE JOB
         printf("[%d]- %s %s\n", numero_job, state,command);
-    }
+        }
     else {//REST JOBS
         printf("[%d] %s %s\n", numero_job, state,command);
+        }
     }
-}
+//add_job(jobs_c,jobs,max,buf,line->ncommands);
+void add_job(int jobs_c,tjobs *jobs ,int max, char *buf, int c_hijos, char *state,pid_t *my_pid){
+    int i;
+    int len;
+    jobs[jobs_c].numero_job=max+1;
+    for(i=0;i<c_hijos;i++){
+        jobs[jobs_c].pids[i]=my_pid[i];
+
+        }
+    jobs[jobs_c].n_pids=c_hijos;
+    jobs[jobs_c].activo=1;
+    strcpy(jobs[jobs_c].comando, buf);    
+    len = strlen(jobs[jobs_c].comando);
+    while (len > 0 && (jobs[jobs_c].comando[len - 1] == '&' || 
+        jobs[jobs_c].comando[len - 1] == ' ' || 
+        jobs[jobs_c].comando[len - 1] == '\t')) {
+            jobs[jobs_c].comando[len - 1] = '\0';
+            len--;
+        }
+    if(strcmp(state,"s")==0){
+        strcpy(jobs[jobs_c].estado,"Stopped");
+    printf("\n[%d]+  Stopped                 %s\n",jobs[jobs_c].numero_job, jobs[jobs_c].comando);
+        } 
+    else if(strcmp(state,"r")==0){
+        strcpy(jobs[jobs_c].estado,"Running");
+        printf("[%d]\n",jobs[jobs_c].pids[jobs[jobs_c].n_pids-1]);
+        }
+    }
+
+    
 
 int main(void) {
     //VARIABLES
@@ -54,7 +84,6 @@ int main(void) {
     pid_t pid_devuelto;
     int status;
     int jobs_c=0;
-    int len;
     int max;
     int n_bg;
     int error;
@@ -63,12 +92,19 @@ int main(void) {
     mode_t mascara_actual;
     long valor;
     char *endptr;
+    int salto;
     
     //INITIALIZE JOBS
     for(i=0;i<MAX_JOBS;i++){
         jobs[i].activo=0;
        
     }
+    //SIGNALS
+    //BACKGROUND & FATHER = IGNORE SIGNALS
+    signal(SIGINT,SIG_IGN);
+    signal(SIGTSTP,SIG_IGN);
+    signal(SIGTTOU,SIG_IGN);
+    signal(SIGTTIN,SIG_IGN);
     //MAIN LOOP
     while(1){
             //LOOP CLENAING ZOMBIE SONS
@@ -107,9 +143,7 @@ int main(void) {
             //PROMPT
            printf("msh> ");
            fflush(stdout);
-           //SIGNALS
-           signal(SIGINT,SIG_IGN);
-           signal(SIGTSTP,SIG_IGN);
+           
            //READ KEYBOARD
            if( fgets(buf,sizeof(buf),stdin)==NULL){
             break;
@@ -146,7 +180,7 @@ int main(void) {
                     if(line->commands[0].argc == 1){
                         destino=getenv("HOME");
                         if(destino ==NULL){
-                            fprintf(stderr,"Error a la hora de hacer getenv(`Home`)");
+                            fprintf(stderr,"Error a la hora de hacer getenv(`Home`)\n");
                             continue;
                             }
                         else{
@@ -179,7 +213,7 @@ int main(void) {
                         }
                     //>1 ARG = ERROR MESSAGE
                     else{
-                        fprintf(stderr,"Error: Demasiados argumentos\n ");
+                        fprintf(stderr,"Error: Demasiados argumentos\n");
                         }
                     
                     continue;
@@ -238,7 +272,7 @@ int main(void) {
                         }
                     //>1 ARGS = ERROR MESSAGE
                     else{
-                        fprintf(stderr,"Error: Demasiados argumentos\n ");
+                        fprintf(stderr,"Error: Demasiados argumentos\n");
                         }
                     continue;
                     }
@@ -246,7 +280,8 @@ int main(void) {
                 else if(strcmp("jobs",line->commands[0].argv[0])==0){
                     //>1 ARGS = ERROR MESSAGE
                     if(line->commands[0].argc>1){
-                        fprintf(stderr,"Error: el mandato jobs no acpeta argumentos\n");
+                        fprintf(stderr,"Error: el mandato jobs no acepta argumentos\n");
+                        continue;
                         }
                     //SHOW JOBS
                     for(i=0;i<jobs_c;i++){
@@ -278,7 +313,7 @@ int main(void) {
                         }
                         //>1 ARGS = ERROR MESSAGE
                     else{
-                         fprintf(stderr,"Error: Demasiados argumentos\n ");
+                         fprintf(stderr,"Error: Demasiados argumentos\n");
                         }
                     continue;
                     }
@@ -303,34 +338,53 @@ int main(void) {
                 fprintf(stderr,"Demasiados trabajos\n");
                 continue;
                 }
-                //#####################################################################
+            if(line->ncommands > MAX_CMDS){
+                fprintf(stderr,"Error: Demasiados mandatos\n");
+                continue;
+            }
             //DYNAMIC LIST FOR NUMBER OF COMMANDS
             my_pid=(pid_t*) malloc(line->ncommands*sizeof(pid_t));
+            if (my_pid == NULL) {
+                perror("malloc");
+                continue;
+                }
+            pipes=NULL;
             if(line->ncommands>1){
                 //DYNAMIC LIST FOR NUMBER OF PIPES PER COMMAND
                 //ONLY ACTIVE WHEN LINE->NCOMMANDS >1
                 pipes=(int*) malloc((line->ncommands-1)*2*sizeof(int));
                 if (pipes == NULL) {
                     perror("pipes");
+                    free(my_pid);
                     continue;
                     }
                 //OPEN PIPES
+                hay_error=0;
                 for(j=0;j<line->ncommands-1;j++){
-                    pipe(&pipes[2*j]);// PARES= pipe[2*j] IMPARES= pipe[2*j+1]
+                   // PARES= pipe[2*j] IMPARES= pipe[2*j+1]
+                    if(pipe(&pipes[2*j]) == -1 ){
+                        perror("pipe");
+                        hay_error=1;
+                        break;
+                    }
+                    }
+                    if(hay_error==1){
+                        for(k=0;k<2*j;k++){
+                        close(pipes[k]);
+                        }
+                        free(pipes);
+                        free(my_pid);
+                        continue;
                     }
                 }
-            if (my_pid == NULL) {
-                perror("malloc");
-                continue;
-                }
+            
+            
             
             c_hijos=0;
-            if(line->ncommands > MAX_CMDS){
-                fprintf(stderr,"Error: Demasiados mandatos");
-                continue;
-            }
+            
             for(i=0; i<line->ncommands ; i++){
                 
+                //FORK
                 my_pid[i]=fork();
                 
                 if(my_pid[i]<0){
@@ -338,23 +392,35 @@ int main(void) {
                     break;
                     
                     }
+                setpgid(my_pid[i], my_pid[0]);                
                 //SON
-                else if(my_pid[i]==0){
-                    if(line->background==0){
-                        signal(SIGINT,SIG_DFL);
-                        signal(SIGTSTP,SIG_DFL);
+                if(my_pid[i]==0){
+                    if(i==0){
+                        setpgid(0,0);
+
                     }
+                    else{
+                        setpgid(0,my_pid[0]);
+                    }
+                    
+                    signal(SIGINT,SIG_DFL);
+                    signal(SIGTSTP,SIG_DFL);
+                    signal(SIGTTOU,SIG_DFL);
+                    signal(SIGTTIN,SIG_DFL);
+                        
                     
                     
                     //MIDDLE COMMAND REDIRECTIONS
                     if(i>0){
+                        //INPUT
                         dup2(pipes[2*(i-1)],STDIN_FILENO);
                         
-                    }
+                        }
                     
                     if(i<line->ncommands -1){
+                        //OUTPUT
                         dup2(pipes[2*i+1],STDOUT_FILENO);
-                    }
+                        }
                     //FIRST COMMAND INPUT REDIRECTION
                     if(i==0 && line->redirect_input !=NULL){
                         
@@ -362,78 +428,61 @@ int main(void) {
                         if(fd_redir<0){
                             fprintf(stderr,"%s: Error. %s\n",line->redirect_input,strerror(errno));
                             exit(1);
-                        }
+                            }
                         dup2(fd_redir,STDIN_FILENO);
                         close(fd_redir);
-                    }
+                        }
                     //LAST COMMAND OUTPUT REDIRECTION
                     if(i==line->ncommands -1 && line->redirect_output !=NULL){
                         fd_redir=open(line->redirect_output, O_WRONLY | O_CREAT | O_TRUNC, 0666);
                         if(fd_redir<0){
                             fprintf(stderr,"%s: Error. %s\n",line->redirect_output,strerror(errno));
                             exit(1);
-                        }
+                            }
                         dup2(fd_redir,STDOUT_FILENO);
                         close(fd_redir);
-                    }
+                        }
                     //LAST COMMAND ERROR REDIRECTION
                     if(i==line->ncommands -1 && line->redirect_error !=NULL){
                         fd_redir=open(line->redirect_error, O_WRONLY | O_CREAT | O_TRUNC, 0666);
                         if(fd_redir<0){
                             fprintf(stderr,"%s: Error. %s\n",line->redirect_error,strerror(errno));
                             exit(1);
-                        }
+                            }
                         dup2(fd_redir,STDERR_FILENO);
                         close(fd_redir);
-                    }
+                        }
                     //CLOSE ALL PIPES
                     for(k=0;k<2*(line->ncommands- 1);k++){
                         close(pipes[k]);
-                    }
+                        }
                     //EXECUTE
                     execv(line->commands[i].filename,line->commands[i].argv);
                     perror("execv");
                     exit(1);
                             
                         }
-                    //COUNT NUMEBR OF HIJOS
+                    //COUNT NUMBER OF SONS
                     c_hijos++;
                     }
             //BACKGROUND
+
             if(line->background==1){
+                //CLOSE ALL PIPES
                 for(k=0;k<2*(line->ncommands- 1) ;k++){
                         close(pipes[k]);
                     }
+                //MAX NUMBER TO ASSIGN JOB NUMBER
                 max=0;
                 for(i=0;i<jobs_c;i++){
+                    
                     if(jobs[i].numero_job > max){
                         max=jobs[i].numero_job;
-                    }
-                }
-                        
-                        jobs[jobs_c].numero_job=max+1;
-                        for(i=0;i<line->ncommands;i++){
-                            jobs[jobs_c].pids[i]=my_pid[i];
-
                         }
-                        jobs[jobs_c].n_pids=line->ncommands;
-                        jobs[jobs_c].activo=1;
-                        strcpy(jobs[jobs_c].comando, buf);    
-                        len = strlen(jobs[jobs_c].comando);
-                        while (len > 0 && (jobs[jobs_c].comando[len - 1] == '&' || 
-                            jobs[jobs_c].comando[len - 1] == ' ' || 
-                            jobs[jobs_c].comando[len - 1] == '\t')) {
-                            jobs[jobs_c].comando[len - 1] = '\0';
-                            len--;
-                            }               
-                        
-                        strcpy(jobs[jobs_c].estado,"Running");
-                        printf("[%d]\n",jobs[jobs_c].pids[jobs[jobs_c].n_pids-1]);
-                        jobs_c++; 
-                        
-                        
-                    
-                    
+                    }
+                //ADD JOB
+                add_job(jobs_c,jobs,max,buf,c_hijos,"r",my_pid); 
+                jobs_c++;      
                 }
                 
             //FOREGORUND
@@ -443,63 +492,56 @@ int main(void) {
                 for(k=0;k<2*(line->ncommands- 1) ;k++){
                         close(pipes[k]);
                     }  
+                tcsetpgrp(STDIN_FILENO, my_pid[0]);//CEDER TERMINAL
+                salto=0;
                 for( i=0 ; i<c_hijos ; i++){
 
-                    //WAIT FOR NUMBER OF HIJOS
-
+                    //WAIT FOR NUMBER OF SONS
                     waitpid(my_pid[i],&status,WUNTRACED);
+                    //IF CTRL + C IN FATHER == IGNORE
                     if(WIFSIGNALED(status)){
-                        printf("\n");
-                        break;
-                    }
+                        if(WTERMSIG(status) == SIGINT){
+                            salto=1;
+                        }
+                        }
+                    //CTRL + Z 
                     if(WIFSTOPPED(status) ){
-                        
+                        //MAX NUMBER TO ASSIGN JOB NUMBER
                         max=0;
                         for(k=0;k<jobs_c;k++){
-                        if(jobs[k].numero_job > max){
-                            max=jobs[k].numero_job;
+                            if(jobs[k].numero_job > max){
+                                max=jobs[k].numero_job;
+                                }
                             }
-                        }
                         
-                        jobs[jobs_c].numero_job=max+1;
-                        for(i=0;i<line->ncommands;i++){
-                            jobs[jobs_c].pids[i]=my_pid[i];
-
+                        //ADD JOB
+                        add_job(jobs_c,jobs,max,buf,c_hijos,"s",my_pid); 
+                        jobs_c++; 
+                        break;
                         }
-                        jobs[jobs_c].n_pids=line->ncommands;
-                        jobs[jobs_c].activo=1;
-                        strcpy(jobs[jobs_c].comando, buf);    
-                        len = strlen(jobs[jobs_c].comando);
-                        while (len > 0 && (jobs[jobs_c].comando[len - 1] == '&' || 
-                            jobs[jobs_c].comando[len - 1] == ' ' || 
-                            jobs[jobs_c].comando[len - 1] == '\t')) {
-                            jobs[jobs_c].comando[len - 1] = '\0';
-                            len--;
-                            }
-                            
-                        strcpy(jobs[jobs_c].estado,"Stopped");
-                        printf("\n[%d]+  Stopped                 %s\n",jobs[jobs_c].numero_job, jobs[jobs_c].comando);
-                        jobs_c++;
-                                
-                                
-                                
-                    
-                            
-                            break;
-                            }
+                        else{
+                            my_pid[i]=0;
+                        }
                     }
-                      
+                    tcsetpgrp(STDIN_FILENO, getpgrp());//RECUPERAR TERMINAL
+                    if(salto==1){
+                        printf("\n");
+                    }  
                 }
             //FREE DYNAMIC LISTS
             free(my_pid); 
             if(line->ncommands >1){
                 free(pipes);  
+                }        
             }
-            
-                    
-            }
-            
-        
-        return 0;
-        
-}
+            for(i=0;i<jobs_c;i++){
+                for(j=0;j<jobs[i].n_pids;j++){
+                    if(jobs[i].pids[j]!=0){
+                        kill(jobs[i].pids[j],SIGCONT);
+                        kill(jobs[i].pids[j],SIGTERM);
+                        waitpid(jobs[i].pids[j],NULL,0);
+                        }
+                    }
+                }
+        return 0;    
+    }

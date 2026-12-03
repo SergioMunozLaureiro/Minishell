@@ -1,0 +1,8 @@
+README.md
+libparser.a
+minishell
+minishell.c
+parser.h
+prueba.txt
+s.txt
+test.c
