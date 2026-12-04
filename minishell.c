@@ -29,6 +29,13 @@ void manejador(int sig){
     (void)sig;
     write(STDOUT_FILENO, "\n", 1); /*MAS SEGURO QUE printf EN MANEJADORES*/
 }
+void cerrar_pipes(int *pipes, int ncommands) {
+    int k;
+    if (pipes == NULL) return;
+    for (k = 0; k < 2 * (ncommands - 1); k++) {
+        close(pipes[k]);
+    }
+}
 void mostrar_job(int numero_job, char *estado, char *command,int jobs_c, int i){
     const char *sufijo;
     if(strcmp(estado,"Running")==0){
@@ -47,6 +54,85 @@ void mostrar_job(int numero_job, char *estado, char *command,int jobs_c, int i){
         printf("[%d] %s %s%s\n", numero_job, estado,command,sufijo);
         }
     }
+void limpiar_zombis(tjobs *jobs, int *jobs_c) {
+    pid_t pid_devuelto;
+    int i, j, x, encontrado, quedan_vivos;
+
+    while ((pid_devuelto = waitpid(-1, NULL, WNOHANG)) > 0) {
+        for (i = 0; i < *jobs_c; i++) {
+            encontrado = 0;
+            for (j = 0; j < jobs[i].n_pids; j++) {/*LOOP ENCONTRAR PID*/
+                if (jobs[i].pids[j] == pid_devuelto) {
+                    jobs[i].pids[j] = 0;
+                    encontrado = 1;
+                    break;
+                }
+            }
+            if (encontrado) {
+                quedan_vivos = 0; /*VERIFICA TODOS PIDS DEL MANDATO MUERTOS*/
+                for (j = 0; j < jobs[i].n_pids; j++) {
+                    if (jobs[i].pids[j] != 0) {
+                        quedan_vivos = 1;
+                        break;
+                    }
+                }
+                if (!quedan_vivos) {/*SI TODOS PIDS MANDATOS MUERTOS*/
+                    mostrar_job(jobs[i].numero_job, "Done", jobs[i].comando, *jobs_c, i);
+                    for (x = i; x < *jobs_c - 1; x++) {/*DESPLAZA RESTO JOBS*/
+                        jobs[x] = jobs[x + 1];
+                    }
+                    jobs[*jobs_c - 1].activo = 0;
+                    (*jobs_c)--;
+                }
+                break;
+            }
+        }
+    }
+}
+void aplicar_redirecciones(tline *line, int *pipes, int i) {
+    int fd_redir;
+
+    /*REDIRECCION COMANDOS INTERMEDIOS*/
+    if(i>0){
+                        /*INPUT*/
+        dup2(pipes[2*(i-1)],STDIN_FILENO);
+                        
+        }
+    if(i<line->ncommands -1){
+        /*OUTPUT*/
+        dup2(pipes[2*i+1],STDOUT_FILENO);
+        }
+    /*REDIRECCION ENTRADA PRIMER COMANDO*/
+    if(i==0 && line->redirect_input !=NULL){
+        fd_redir=open(line->redirect_input,O_RDONLY);
+        if(fd_redir<0){
+            fprintf(stderr,"%s: Error. %s\n",line->redirect_input,strerror(errno));
+            exit(1);
+            }
+        dup2(fd_redir,STDIN_FILENO);
+        close(fd_redir);
+            }
+        /*REDIRECCION SALIDA EN ULTIMO COMANDO*/
+    if(i==line->ncommands -1 && line->redirect_output !=NULL){
+        fd_redir=open(line->redirect_output, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if(fd_redir<0){
+            fprintf(stderr,"%s: Error. %s\n",line->redirect_output,strerror(errno));
+            exit(1);
+            }
+        dup2(fd_redir,STDOUT_FILENO);
+        close(fd_redir);
+        }
+    /*REDIRECCION ERROR EN ULTIMO COMANDO*/
+    if(i==line->ncommands -1 && line->redirect_error !=NULL){
+        fd_redir=open(line->redirect_error, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if(fd_redir<0){
+            fprintf(stderr,"%s: Error. %s\n",line->redirect_error,strerror(errno));
+            exit(1);
+            }
+        dup2(fd_redir,STDERR_FILENO);
+        close(fd_redir);
+        }
+}
 void anadir_job(int jobs_c,tjobs *jobs ,int max, char *buf, int c_hijos, char *estado,pid_t *pids_hijos){
     int i;
     int len;
@@ -93,9 +179,8 @@ int main(void) {
     int *pipes;
     pid_t *pids_hijos;
     int c_hijos;
-    int i,j,k,x,c;
+    int i,j,c,k;
     int hay_error;
-    int fd_redir;
     char *destino;
     tjobs jobs[MAX_JOBS]={0};
     pid_t pid_devuelto;
@@ -104,8 +189,6 @@ int main(void) {
     int max;
     int n_bg;
     int error;
-    int quedan_vivos;
-    int encontrado;
     mode_t mascara_actual;
     long valor;
     char *endptr;
@@ -131,38 +214,7 @@ int main(void) {
     while(1){
             /*LOOP LIMPIEZA HIJOS ZOMBIES*/
             /*JOB BORRA CUANDO MUEREN TODOS SUS PIDS*/
-            while ((pid_devuelto = waitpid(-1, NULL, WNOHANG)) > 0) {
-                for (i = 0; i < jobs_c; i++) {
-                    encontrado = 0;
-
-                    for (j = 0; j < jobs[i].n_pids; j++) {/*LOOP ENCONTRAR PID*/
-                        if (jobs[i].pids[j] == pid_devuelto) {
-                            jobs[i].pids[j] = 0;
-                            encontrado = 1;
-                            break;
-                            }
-                        }
-                    if (encontrado) {
-                        quedan_vivos = 0; /*VERIFICA TODOS PIDS DEL MANDATO MUERTOS*/
-                        for (j = 0; j < jobs[i].n_pids; j++) {
-                            if (jobs[i].pids[j] != 0) {
-                                quedan_vivos = 1;
-                                break;
-                                }
-                            }
-                    if (!quedan_vivos) {/*SI TODOS PIDS MANDATOS MUERTOS*/
-
-                        mostrar_job(jobs[i].numero_job,"Done",jobs[i].comando,jobs_c,i);
-                        for (x = i; x < jobs_c - 1; x++) {/*DESPLAZA RESTO JOBS*/
-                            jobs[x] = jobs[x + 1];
-                            }
-                        jobs[jobs_c - 1].activo = 0;
-                        jobs_c--;
-                        }
-                    break;
-                        }
-                    }
-                }   
+           limpiar_zombis(jobs, &jobs_c);  
             /*PROMPT*/
            printf("msh> ");
            fflush(stdout);
@@ -406,9 +458,9 @@ int main(void) {
                     }
                     /*SI ERROR = CERRAR TODO Y LIBERAR MEMORIA*/
                     if(hay_error==1){
-                        for(k=0;k<2*j;k++){
-                        close(pipes[k]);
-                        }
+                        for (k = 0; k < 2 * j; k++){
+                            close(pipes[k]);
+                            } 
                         free(pipes);
                         free(pids_hijos);
                         continue;
@@ -439,51 +491,9 @@ int main(void) {
                     signal(SIGTSTP,SIG_DFL);
                     signal(SIGTTOU,SIG_DFL);
                     signal(SIGTTIN,SIG_DFL);
-
-                    /*REDIRECCION COMANDOS INTERMEDIOS*/
-                    if(i>0){
-                        /*INPUT*/
-                        dup2(pipes[2*(i-1)],STDIN_FILENO);
-                        
-                        }
-                    if(i<line->ncommands -1){
-                        /*OUTPUT*/
-                        dup2(pipes[2*i+1],STDOUT_FILENO);
-                        }
-                    /*REDIRECCION ENTRADA PRIMER COMANDO*/
-                    if(i==0 && line->redirect_input !=NULL){
-                        fd_redir=open(line->redirect_input,O_RDONLY);
-                        if(fd_redir<0){
-                            fprintf(stderr,"%s: Error. %s\n",line->redirect_input,strerror(errno));
-                            exit(1);
-                            }
-                        dup2(fd_redir,STDIN_FILENO);
-                        close(fd_redir);
-                        }
-                    /*REDIRECCION SALIDA EN ULTIMO COMANDO*/
-                    if(i==line->ncommands -1 && line->redirect_output !=NULL){
-                        fd_redir=open(line->redirect_output, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-                        if(fd_redir<0){
-                            fprintf(stderr,"%s: Error. %s\n",line->redirect_output,strerror(errno));
-                            exit(1);
-                            }
-                        dup2(fd_redir,STDOUT_FILENO);
-                        close(fd_redir);
-                        }
-                    /*REDIRECCION ERROR EN ULTIMO COMANDO*/
-                    if(i==line->ncommands -1 && line->redirect_error !=NULL){
-                        fd_redir=open(line->redirect_error, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-                        if(fd_redir<0){
-                            fprintf(stderr,"%s: Error. %s\n",line->redirect_error,strerror(errno));
-                            exit(1);
-                            }
-                        dup2(fd_redir,STDERR_FILENO);
-                        close(fd_redir);
-                        }
+                    aplicar_redirecciones(line, pipes, i);
                     /*CERRAR TODAS LAS PIPES*/
-                    for(k=0;k<2*(line->ncommands- 1);k++){
-                        close(pipes[k]);
-                        }
+                    cerrar_pipes(pipes, line->ncommands);
                     /*EJECUTAR*/
                     execv(line->commands[i].filename,line->commands[i].argv);
                     perror("execv");
@@ -496,9 +506,7 @@ int main(void) {
                 }
             /*SI NO HIJOS CERRAR TODO Y LIBERAR*/
             if(c_hijos==0){
-                for(k=0;k<2*(line->ncommands-1);k++){
-                    close(pipes[k]);
-                    }
+                cerrar_pipes(pipes, line->ncommands);
                 free(pids_hijos);
                 free(pipes);
                 continue;
@@ -506,9 +514,7 @@ int main(void) {
             /*BACKGROUND*/
             if(line->background==1){
                 /* CERRAR PIPES*/
-                for(k=0;k<2*(line->ncommands- 1) ;k++){
-                        close(pipes[k]);
-                    }
+                cerrar_pipes(pipes, line->ncommands);
                 /*CALCULAR NUMERO MAXIMO*/
                 max=buscar_maximo(jobs_c,jobs);
                 /*ANADIR JOB*/
@@ -519,9 +525,7 @@ int main(void) {
             /*PADRE*/
             else{
                 /*CERRAR PIPES*/
-                for(k=0;k<2*(line->ncommands- 1) ;k++){
-                        close(pipes[k]);
-                    }  
+                cerrar_pipes(pipes, line->ncommands); 
                 tcsetpgrp(STDIN_FILENO, pids_hijos[0]);/*CEDER TERMINAL*/
                 salto=0;
                 for( i=0 ; i<c_hijos ; i++){
