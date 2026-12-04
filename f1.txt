@@ -1,0 +1,15 @@
+README.md
+a.txt
+c.txt
+desorden.txt
+e.txt
+f1.txt
+libparser.a
+minishell
+minishell.c
+o.txt
+o2.txt
+parser.h
+prueba.txt
+s.txt
+test.c
